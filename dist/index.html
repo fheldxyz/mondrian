@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f1eee8">
+<meta name="description" content="A quiet canvas for the 24-tile perfect Mondrian partition.">
+<title>Mondrian Studio</title>
+<style>
+:root{color-scheme:light;--surface:#f1eee8;--ink:#221f1a;--button:#fcfaf5;--rail:92px}
+*{box-sizing:border-box}
+html{min-height:100%;background:var(--surface)}
+body{margin:0;min-height:100vh;min-height:100svh;background:radial-gradient(ellipse at 48% 35%,#f9f7f1 0%,var(--surface) 72%);color:var(--ink);font:16px system-ui,sans-serif}
+.stage{display:grid;place-items:center;min-height:100vh;min-height:100svh;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.studio{display:grid;justify-items:center;gap:clamp(16px,3.8svh,32px);width:100%}
+.board{position:relative;width:min(100%,720px,calc(100vh - 154px));width:min(100%,720px,calc(100svh - max(16px,env(safe-area-inset-top)) - max(16px,env(safe-area-inset-bottom)) - var(--rail)));aspect-ratio:1;background:var(--ink);box-shadow:0 12px 32px -17px #201c16aa,0 30px 65px -45px #201c16a8}
+canvas{display:block;width:100%;height:100%}
+button{color:inherit;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.tile{position:absolute;background:transparent;border:0;padding:0;cursor:pointer}
+.tile:focus{outline:none}
+.tile:focus-visible{outline:2px solid #fff;outline-offset:-5px;box-shadow:inset 0 0 0 7px #221f1a;z-index:1}
+.export{width:58px;height:58px;display:grid;place-items:center;border:1px solid #dcd7cd;border-radius:50%;padding:0;background:var(--button);cursor:pointer;box-shadow:0 2px 3px #201c1609,0 6px 16px #201c1610;transition:background .16s,transform .16s,box-shadow .16s}
+.export:active{transform:scale(.92)}
+.export:focus-visible{outline:2px solid #264d9b;outline-offset:4px}
+.export svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.export:not([data-state="saved"]) .check,.export:not([data-state="error"]) .fail,.export[data-state] .ready{display:none}
+@media (hover:hover){.export:hover{background:#fff;box-shadow:0 7px 19px #201c1622}.tile:hover{background:#221f1a0a}}
+@media (orientation:landscape) and (max-height:590px){
+ .studio{display:flex;align-items:center;justify-content:center;gap:clamp(16px,4vw,36px)}
+ .board{width:min(calc(100% - 78px),720px,calc(100vh - 32px));width:min(calc(100% - 78px),720px,calc(100svh - max(16px,env(safe-area-inset-top)) - max(16px,env(safe-area-inset-bottom))))}
+ .export{flex:0 0 58px}
+}
+@media(prefers-reduced-motion:reduce){.export{transition:none}}
+</style>
+</head>
+<body>
+<main class="stage">
+  <div class="studio">
+    <div class="board" aria-label="Mondrian canvas" role="group"><canvas aria-hidden="true"></canvas></div>
+    <button class="export" type="button" aria-label="Share or download PNG">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <g class="ready"><rect x="4" y="3.5" width="16" height="13" rx="2.5"/><path d="m6.8 13.2 3.2-3.1 2.8 2.8 1.8-1.6 2.6 2"/><circle cx="15.7" cy="7.5" r=".7" fill="currentColor" stroke="none"/><path d="M7 20.5h10"/></g>
+        <path class="check" d="m5.5 12.5 4.1 4.1 8.9-9"/>
+        <path class="fail" d="m8 8 8 8m0-8-8 8"/>
+      </svg>
+    </button>
+  </div>
+</main>
+<script>
+'use strict';
+// Integer coordinates from platers/mondrian-problem, perfect/solution24.csv (MIT).
+const N=4435200;
+const rects=[
+[0,0,211200,3880800],[211200,0,352000,2328480],[563200,0,3872000,211680],
+[563200,211680,387200,2116800],[950400,211680,3484800,235200],[950400,446880,435600,1881600],
+[1386000,446880,3049200,268800],[1386000,715680,508200,1612800],[1894200,715680,2117500,387072],
+[4011700,715680,423500,1935360],[1894200,1102752,1588125,516096],[3482325,1102752,529375,1548288],
+[1894200,1618848,1155000,709632],[3049200,1618848,433125,1892352],[211200,2328480,528000,1552320],
+[739200,2328480,1848000,443520],[2587200,2328480,462000,1774080],[3482325,2651040,952875,860160],
+[739200,2772000,739200,1108800],[1478400,2772000,492800,1663200],[1971200,2772000,616000,1330560],
+[3049200,3511200,1386000,591360],[0,3880800,1478400,554400],[1971200,4102560,2464000,332640]
+];
+const palette=['#f8f2e5','#d33227','#efbf36','#224e99'];
+const colorNames=['Ivory','Red','Yellow','Blue'];
+const key='mondrian-studio-24:v1';
+const ink='#201d18';
+const board=document.querySelector('.board');
+const display=board.querySelector('canvas');
+const ex=document.querySelector('.export');
+let colors=rects.map(()=>0);
+try{
+  const c=JSON.parse(localStorage.getItem(key));
+  if(Array.isArray(c)&&c.length===rects.length&&c.every(i=>Number.isInteger(i)&&i>=0&&i<palette.length)) colors=c;
+}catch{}
+function paint(canvas,s){
+  if(canvas.width!==s||canvas.height!==s) canvas.width=canvas.height=s;
+  const ctx=canvas.getContext('2d',{alpha:false});
+  const k=v=>Math.round(v*s/N);
+  const stroke=Math.max(2,Math.round(s*.0085));
+  const half=Math.floor(stroke/2);
+  ctx.fillStyle=ink;
+  ctx.fillRect(0,0,s,s);
+  rects.forEach(([x,y,w,h],i)=>{
+    const l=k(x)+(x===0?stroke:stroke-half);
+    const t=k(y)+(y===0?stroke:stroke-half);
+    const r=k(x+w)-(x+w===N?stroke:half);
+    const b=k(y+h)-(y+h===N?stroke:half);
+    ctx.fillStyle=palette[colors[i]];
+    ctx.fillRect(l,t,r-l,b-t);
+  });
+}
+function refresh(){
+  const s=Math.round(board.getBoundingClientRect().width*Math.min(window.devicePixelRatio||1,4));
+  if(s>0) paint(display,s);
+}
+function label(button,i){
+  button.setAttribute('aria-label',`Tile ${i+1}: ${colorNames[colors[i]]}. Activate to change color.`);
+}
+rects.forEach(([x,y,w,h],i)=>{
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='tile';
+  [['left',x],['top',y],['width',w],['height',h]].forEach(([name,v])=>button.style[name]=(v/N*100)+'%');
+  label(button,i);
+  button.addEventListener('click',()=>{
+    colors[i]=(colors[i]+1)%palette.length;
+    label(button,i);
+    refresh();
+    try{localStorage.setItem(key,JSON.stringify(colors));}catch{}
+  });
+  board.append(button);
+});
+new ResizeObserver(refresh).observe(board);
+window.addEventListener('resize',refresh,{passive:true});
+refresh();
+
+let statusTimer;
+function flash(state){
+  clearTimeout(statusTimer);
+  ex.dataset.state=state;
+  statusTimer=setTimeout(()=>delete ex.dataset.state,1000);
+}
+function download(file){
+  const href=URL.createObjectURL(file);
+  const a=document.createElement('a');
+  a.href=href;
+  a.download=file.name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(href),30000);
+}
+function makePNG(){
+  const size=2400;
+  const c=document.createElement('canvas');
+  paint(c,size);
+  // Synchronous encoding keeps the user gesture available for the native share sheet.
+  const data=atob(c.toDataURL('image/png').split(',')[1]);
+  const bytes=Uint8Array.from(data,ch=>ch.charCodeAt(0));
+  return new File([bytes],'mondrian.png',{type:'image/png'});
+}
+let sharing=false;
+ex.addEventListener('click',async()=>{
+  if(sharing) return;
+  sharing=true;
+  try{
+    const file=makePNG();
+    const payload={files:[file]};
+    if(typeof navigator.share==='function'&&typeof navigator.canShare==='function'&&navigator.canShare(payload)){
+      try{await navigator.share(payload);}
+      catch(error){if(error.name==='AbortError') return;download(file);}
+    }else download(file);
+    flash('saved');
+  }catch{flash('error');}
+  finally{sharing=false;}
+});
+</script>
+</body>
+</html>
+
