@@ -16,6 +16,8 @@ body{margin:0;min-height:100vh;min-height:100svh;background:radial-gradient(elli
 .board{position:relative;width:min(100%,720px,calc(100vh - 154px));width:min(100%,720px,calc(100svh - max(16px,env(safe-area-inset-top)) - max(16px,env(safe-area-inset-bottom)) - var(--rail)));aspect-ratio:1;background:var(--ink);box-shadow:0 12px 32px -17px #201c16aa,0 30px 65px -45px #201c16a8}
 canvas{display:block;width:100%;height:100%}
 button{color:inherit;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.board[data-sync="connecting"] .tile{cursor:progress}
+.board[data-sync="connecting"]::after{content:"";position:absolute;top:-12px;right:0;width:8px;height:8px;border-radius:50%;background:#c08019}
 .tile{position:absolute;background:transparent;border:0;padding:0;cursor:pointer}
 .tile:focus{outline:none}
 .tile:focus-visible{outline:2px solid #fff;outline-offset:-5px;box-shadow:inset 0 0 0 7px #221f1a;z-index:1}
@@ -62,19 +64,36 @@ const rects=[
 ];
 const palette=['#f8f2e5','#d33227','#efbf36','#224e99'];
 const colorNames=['Ivory','Red','Yellow','Blue'];
-const key='mondrian-studio-24:v1';
+const online=location.protocol!=='file:';
+const key=online?'mondrian-shared:v1':'mondrian-studio-24:v1';
 const ink='#201d18';
-const board=document.querySelector('.board');
-const display=board.querySelector('canvas');
-const ex=document.querySelector('.export');
+/**
+ * @template T
+ * @param {T | null} element
+ * @returns {T}
+ */
+function required(element){
+  if(!element) throw new Error('Missing studio element');
+  return element;
+}
+const board=required(document.querySelector('.board'));
+const display=required(board.querySelector('canvas'));
+/** @type {HTMLButtonElement} */
+const ex=required(document.querySelector('.export'));
 let colors=rects.map(()=>0);
 try{
-  const c=JSON.parse(localStorage.getItem(key));
+  const c=JSON.parse(localStorage.getItem(key)??'null');
   if(Array.isArray(c)&&c.length===rects.length&&c.every(i=>Number.isInteger(i)&&i>=0&&i<palette.length)) colors=c;
-}catch{}
+}catch{ /* Keep the default colors if storage is unavailable or corrupt. */ }
+/**
+ * @param {HTMLCanvasElement} canvas
+ * @param {number} s
+ */
 function paint(canvas,s){
   if(canvas.width!==s||canvas.height!==s) canvas.width=canvas.height=s;
   const ctx=canvas.getContext('2d',{alpha:false});
+  if(!ctx) throw new Error('2D canvas unavailable');
+  /** @param {number} v */
   const k=v=>Math.round(v*s/N);
   const stroke=Math.max(2,Math.round(s*.0085));
   const half=Math.floor(stroke/2);
@@ -93,33 +112,99 @@ function refresh(){
   const s=Math.round(board.getBoundingClientRect().width*Math.min(window.devicePixelRatio||1,4));
   if(s>0) paint(display,s);
 }
+/**
+ * @param {HTMLButtonElement} button
+ * @param {number} i
+ */
 function label(button,i){
   button.setAttribute('aria-label',`Tile ${i+1}: ${colorNames[colors[i]]}. Activate to change color.`);
 }
-rects.forEach(([x,y,w,h],i)=>{
+/** @type {WebSocket | undefined} */
+let socket;
+/** @type {number[]} */
+const pending=[];
+/** @param {number} i */
+function cycle(i){
+  colors[i]=(colors[i]+1)%palette.length;
+}
+function save(){
+  try{localStorage.setItem(key,JSON.stringify(colors));}catch{ /* Storage is optional. */ }
+}
+const buttons=rects.map(([x,y,w,h],i)=>{
   const button=document.createElement('button');
   button.type='button';
   button.className='tile';
-  [['left',x],['top',y],['width',w],['height',h]].forEach(([name,v])=>button.style[name]=(v/N*100)+'%');
+  button.style.left=(x/N*100)+'%';
+  button.style.top=(y/N*100)+'%';
+  button.style.width=(w/N*100)+'%';
+  button.style.height=(h/N*100)+'%';
   label(button,i);
   button.addEventListener('click',()=>{
-    colors[i]=(colors[i]+1)%palette.length;
+    if(online){
+      if(socket?.readyState!==WebSocket.OPEN || button.disabled) return;
+      socket.send(String(i));
+      pending.push(i);
+    }
+    cycle(i);
     label(button,i);
     refresh();
-    try{localStorage.setItem(key,JSON.stringify(colors));}catch{}
+    if(!online) save();
   });
   board.append(button);
+  return button;
 });
+
+/** @param {boolean} ready */
+function setReady(ready){
+  board.setAttribute('data-sync',ready?'live':'connecting');
+  board.setAttribute('aria-busy',String(!ready));
+  board.setAttribute('aria-label',ready?'Shared Mondrian canvas':'Connecting to shared canvas');
+  buttons.forEach(button=>{button.disabled=!ready;});
+}
+
+let retry=500;
+function connect(){
+  setReady(false);
+  const ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/sync');
+  socket=ws;
+  const timeout=setTimeout(()=>ws.close(),10000);
+  ws.onmessage=({data})=>{
+    if(typeof data!=='string'||!/^\+?[0-3]{24}$/.test(data)){
+      ws.close();
+      return;
+    }
+    clearTimeout(timeout);
+    retry=500;
+    if(data.startsWith('+')) pending.shift();
+    colors=data.slice(-24).split('').map(Number);
+    save();
+    // Overlay clicks still in flight, including when another user edits the same tile.
+    pending.forEach(cycle);
+    buttons.forEach(label);
+    setReady(true);
+    refresh();
+  };
+  ws.onclose=()=>{
+    clearTimeout(timeout);
+    pending.length=0;
+    setReady(false);
+    setTimeout(connect,retry+Math.random()*250);
+    retry=Math.min(15000,retry*2);
+  };
+}
+if(online) connect();
 new ResizeObserver(refresh).observe(board);
 window.addEventListener('resize',refresh,{passive:true});
 refresh();
 
-let statusTimer;
+let statusTimer=0;
+/** @param {"saved" | "error"} state */
 function flash(state){
   clearTimeout(statusTimer);
   ex.dataset.state=state;
   statusTimer=setTimeout(()=>delete ex.dataset.state,1000);
 }
+/** @param {File} file */
 function download(file){
   const href=URL.createObjectURL(file);
   const a=document.createElement('a');
@@ -148,7 +233,10 @@ ex.addEventListener('click',async()=>{
     const payload={files:[file]};
     if(typeof navigator.share==='function'&&typeof navigator.canShare==='function'&&navigator.canShare(payload)){
       try{await navigator.share(payload);}
-      catch(error){if(error.name==='AbortError') return;download(file);}
+      catch(error){
+        if(error && typeof error==='object' && 'name' in error && error.name==='AbortError') return;
+        download(file);
+      }
     }else download(file);
     flash('saved');
   }catch{flash('error');}

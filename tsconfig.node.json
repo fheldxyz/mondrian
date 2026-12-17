@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "skipLibCheck": true,
+    "noImplicitAny": false
+  },
+  "files": ["check.mjs", "integration.mjs", "worker.test.mjs", "extract.mjs", "eslint.config.mjs"]
+}

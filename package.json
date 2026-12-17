@@ -1,0 +1,23 @@
+{
+  "name": "mondrian-studio",
+  "private": true,
+  "scripts": {
+    "lint": "node extract.mjs && eslint . --max-warnings 0",
+    "typecheck": "node extract.mjs && npm run types && tsc && tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json",
+    "test": "node extract.mjs && node --test --experimental-test-coverage --test-coverage-include=.checks/app.js --test-coverage-include=worker.ts --test-coverage-lines=95 --test-coverage-branches=85 check.mjs worker.test.mjs",
+    "check": "npm run lint && npm run typecheck && npm test && npm run integration",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types .checks/cloudflare.d.ts",
+    "integration": "node --test integration.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.5",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "typescript": "^6.0.3",
+    "wrangler": "^4.171.0"
+  },
+  "type": "module"
+}
